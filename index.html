@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Maze Battle: Points & Rewards</title>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@700;900&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg: #020617; --cell: #1e293b; --gold: #facc15;
+            --blue: #38bdf8; --red: #f43f5e; --wall: #ff6b00; --green: #22c55e;
+        }
+        * { box-sizing: border-box; font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparent; }
+        body { margin: 0; background: var(--bg); color: #fff; overflow: hidden; display: flex; justify-content: center; }
+        #app { width: 100vw; max-width: 500px; height: 100vh; display: flex; flex-direction: column; padding: 10px; }
+        
+        .screen { display: none; flex-direction: column; height: 100%; }
+        .screen.active { display: flex; }
+
+        /* الرقعة الثابتة */
+        #board-wrapper { flex: 1; display: flex; align-items: center; justify-content: center; }
+        #board {
+            display: grid; grid-template-columns: repeat(10, 1fr); grid-template-rows: repeat(10, 1fr);
+            gap: 2px; width: 100%; aspect-ratio: 1/1; background: #0f172a; border: 3px solid #334155; position: relative;
+        }
+
+        .cell { background: var(--cell); position: relative; display: flex; align-items: center; justify-content: center; font-size: 18px; }
+        .cell.is-wall { background: linear-gradient(45deg, #450a0a, #000); border: 1px solid var(--wall); }
+        .cell.is-wall::after { content: '🚧'; font-size: 10px; position: absolute; bottom: 1px; }
+        
+        .cell-num { position: absolute; top: 1px; right: 1px; font-size: 8px; color: rgba(255,255,255,0.2); }
+
+        /* العناصر المرئية */
+        .cell.ladder::after { content: '🪜'; }
+        .cell.snake::after { content: '🐍'; }
+        .cell.bomb::after { content: '💣'; }
+        .cell.gift::after { content: '🎁'; }
+        .cell.finish::after { content: '🏆'; }
+
+        /* تحسين حركة الشخصيات */
+        .token {
+            position: absolute; z-index: 10; font-size: 22px;
+            transition: all 0.5s cubic-bezier(0.68, -0.55, 0.265, 1.55); /* حركة أبطأ ومنعشة */
+            filter: drop-shadow(0 0 5px #000); pointer-events: none;
+        }
+
+        /* واجهة المعلومات */
+        .ui { background: rgba(30, 41, 59, 0.95); border-radius: 20px; padding: 15px; display: flex; align-items: center; gap: 12px; border-bottom: 4px solid var(--blue); margin-top: 5px; }
+        #dice { width: 60px; height: 60px; background: #fff; border-radius: 15px; display: flex; align-items: center; justify-content: center; font-size: 30px; color: #000; cursor: pointer; box-shadow: 0 4px 0 #94a3b8; }
+        
+        .status-box { flex: 1; }
+        .player-tag { font-weight: 900; font-size: 16px; color: var(--blue); }
+        .log { font-size: 12px; color: var(--gold); font-weight: bold; margin-top: 3px; height: 18px; overflow: hidden; }
+        .points-bar { font-size: 10px; opacity: 0.8; display: flex; gap: 8px; margin-top: 5px; }
+
+        /* شاشة البداية */
+        .start-card { margin: auto; background: #1e293b; padding: 25px; border-radius: 25px; text-align: center; border: 2px solid var(--gold); }
+    </style>
+</head>
+<body>
+
+<div id="app">
+    <div id="start-screen" class="screen active">
+        <div class="start-card">
+            <h1 style="color:var(--gold)">Maze Battle 2.0</h1>
+            <p>اختر عدد اللاعبين:</p>
+            <select id="playerCount" style="width:100%; padding:10px; border-radius:10px; margin-bottom:15px;">
+                <option value="2">2 (كركم ومجدي)</option>
+                <option value="3">3 (كركم، مجدي، فطمزهرة)</option>
+                <option value="4" selected>4 (الجميع)</option>
+            </select>
+            <button onclick="startGame()" style="width:100%; padding:15px; background:var(--gold); border:none; border-radius:10px; font-weight:900;">انطلاق! 🚀</button>
+        </div>
+    </div>
+
+    <div id="game-screen" class="screen">
+        <div id="board-wrapper"><div id="board"></div></div>
+        <div class="ui">
+            <div id="dice" onclick="roll()">🎲</div>
+            <div class="status-box">
+                <div id="active-player" class="player-tag">جاري التحميل...</div>
+                <div id="game-log" class="log">اضغط على النرد</div>
+                <div id="all-stats" class="points-bar"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    const chars = [
+        { n: 'كركم', e: '👩🏻‍🦲' }, { n: 'مجدي', e: '👾' },
+        { n: 'فطمزهرة', e: '🧕🏻' }, { n: 'فارس', e: '🐐' }
+    ];
+    let players = [], current = 0, board = [], rolling = false;
+
+    function startGame() {
+        const count = document.getElementById('playerCount').value;
+        players = chars.slice(0, count).map(c => ({ ...c, pos: 1, pts: 0, shield: false }));
+        document.getElementById('start-screen').classList.remove('active');
+        document.getElementById('game-screen').classList.add('active');
+        initBoard();
+        updateUI();
+    }
+
+    function initBoard() {
+        const b = document.getElementById('board'); b.innerHTML = '';
+        for(let i=1; i<=100; i++) {
+            let t = 'normal';
+            if(i===100) t='finish';
+            else if(i===50) t='is-wall';
+            else if([14, 35, 64, 82].includes(i)) t='ladder';
+            else if([25, 48, 72, 94].includes(i)) t='snake';
+            else if([10, 30, 60, 90].includes(i)) t='bomb';
+            else if([5, 20, 40, 55, 75, 85].includes(i)) t='gift';
+            
+            board[i] = t;
+            const c = document.createElement('div');
+            c.className = `cell ${t}`; c.id = `c-${i}`;
+            c.innerHTML = `<span class="cell-num">${i}</span>`;
+            b.appendChild(c);
+        }
+        draw();
+    }
+
+    function draw() {
+        document.querySelectorAll('.token').forEach(t => t.remove());
+        players.forEach((p, i) => {
+            const cell = document.getElementById(`c-${p.pos}`);
+            const t = document.createElement('div');
+            t.className = 'token'; t.textContent = p.e;
+            t.style.marginLeft = (i * 3) + "px"; // إزاحة طفيفة جداً
+            cell.appendChild(t);
+        });
+    }
+
+    async function roll() {
+        if(rolling) return;
+        rolling = true;
+        const d = document.getElementById('dice');
+        d.style.animation = "spin 0.1s infinite";
+        await new Promise(r => setTimeout(r, 600));
+        const n = Math.ceil(Math.random() * 6);
+        d.style.animation = "none"; d.textContent = n;
+        await move(n);
+        rolling = false;
+    }
+
+    async function move(n) {
+        let p = players[current];
+        const log = document.getElementById('game-log');
+
+        if(p.pos === 50 && n !== 6) {
+            log.textContent = "🚧 الجدار يمنعك! تحتاج رقم 6";
+            return endTurn();
+        }
+
+        // حركة أبطأ (500ms لكل خطوة)
+        for(let i=0; i<n; i++) {
+            if(p.pos < 100) {
+                p.pos++;
+                draw();
+                await new Promise(r => setTimeout(r, 400)); 
+            }
+        }
+
+        const type = board[p.pos];
+        if(type === 'ladder') { p.pos = Math.min(100, p.pos+10); p.pts+=10; log.textContent = "🪜 سلم محظوظ! +10 نقاط"; }
+        else if(type === 'snake') { p.pos = Math.max(1, p.pos-10); log.textContent = "🐍 أفعى غدارة! تراجع"; }
+        else if(type === 'bomb') { p.pts = Math.max(0, p.pts-20); log.textContent = "💣 قنبلة! خسرت 20 نقطة"; }
+        else if(type === 'gift') { 
+            const bonus = Math.random() > 0.5 ? 50 : 30;
+            p.pts += bonus; log.textContent = `🎁 هدية رائعة! +${bonus} نقطة`;
+        }
+
+        // عجلة التصادم (ابطأ وأوضح)
+        for(let other of players) {
+            if(other !== p && other.pos === p.pos) {
+                log.textContent = "🎡 تصادم! جاري اختيار الضحية...";
+                await new Promise(r => setTimeout(r, 1000));
+                const loser = Math.random() > 0.5 ? p : other;
+                loser.pos = Math.max(1, loser.pos - 1);
+                log.textContent = `🎡 العجلة اختارت: ${loser.n} يعود خطوة!`;
+                draw();
+            }
+        }
+
+        if(p.pos === 100) { alert(`🎉 مبروك ${p.n}!`); location.reload(); }
+        endTurn();
+    }
+
+    function endTurn() {
+        current = (current + 1) % players.length;
+        updateUI();
+    }
+
+    function updateUI() {
+        const p = players[current];
+        document.getElementById('active-player').textContent = `${p.e} دور ${p.n}`;
+        document.getElementById('all-stats').innerHTML = players.map(x => `<span>${x.e}${x.pts}</span>`).join('');
+    }
+</script>
+<style> @keyframes spin { from{transform:rotate(0)} to{transform:rotate(360deg)} } </style>
+</body>
+</html>
